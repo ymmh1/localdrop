@@ -1,0 +1,860 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LocalDrop | مشاركة الملفات المباشرة P2P</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- PeerJS for WebRTC P2P -->
+    <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+    <!-- QRCode.js -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    <!-- Google Fonts: Tajawal -->
+    <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800&display=swap" rel="stylesheet">
+    
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Tajawal', 'sans-serif'],
+                    },
+                    animation: {
+                        'radar': 'radar 3s cubic-bezier(0, 0.2, 0.8, 1) infinite',
+                        'float': 'float 4s ease-in-out infinite',
+                    },
+                    keyframes: {
+                        radar: {
+                            '0%': { transform: 'scale(0.8)', opacity: '0.8' },
+                            '100%': { transform: 'scale(2.8)', opacity: '0' },
+                        },
+                        float: {
+                            '0%, 100%': { transform: 'translateY(0px)' },
+                            '50%': { transform: 'translateY(-8px)' },
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        body {
+            font-family: 'Tajawal', sans-serif;
+            background: radial-gradient(circle at 50% 0%, #1e293b 0%, #0f172a 100%);
+            min-height: 100vh;
+            overflow-x: hidden;
+        }
+        .glass {
+            background: rgba(30, 41, 59, 0.65);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+        }
+        .radar-circle {
+            position: absolute;
+            border: 1.5px solid rgba(56, 189, 248, 0.35);
+            border-radius: 50%;
+            width: 140px;
+            height: 140px;
+            pointer-events: none;
+        }
+        .drop-active {
+            border-color: #38bdf8 !important;
+            background: rgba(56, 189, 248, 0.1) !important;
+            transform: scale(1.02);
+        }
+        /* Custom Scrollbar */
+        ::-webkit-scrollbar {
+            width: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: rgba(15, 23, 42, 0.5);
+        }
+        ::-webkit-scrollbar-thumb {
+            background: rgba(56, 189, 248, 0.4);
+            border-radius: 10px;
+        }
+    </style>
+</head>
+<body class="text-slate-100 flex flex-col justify-between">
+
+    <!-- Navbar -->
+    <header class="w-full max-w-5xl mx-auto px-6 py-5 flex items-center justify-between">
+        <div class="flex items-center gap-3">
+            <div class="w-10 h-10 rounded-xl bg-gradient-to-tr from-sky-500 to-indigo-500 flex items-center justify-center shadow-lg shadow-sky-500/20">
+                <i data-lucide="radar" class="w-6 h-6 text-white"></i>
+            </div>
+            <div>
+                <h1 class="text-xl font-extrabold tracking-tight text-white">LocalDrop</h1>
+                <p class="text-xs text-sky-400 font-medium">مشاركة P2P آمنة ومباشرة</p>
+            </div>
+        </div>
+        <div class="flex items-center gap-3">
+            <div id="statusBadge" class="flex items-center gap-2 px-3 py-1.5 rounded-full glass text-xs font-medium text-amber-400">
+                <span class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
+                <span>جاري التهيئة...</span>
+            </div>
+            <button onclick="openGameModal()" class="p-2.5 rounded-xl glass hover:bg-slate-700/60 transition text-sky-400 hover:text-sky-300" title="لعبة إكس أو (X/O)">
+                <i data-lucide="gamepad-2" class="w-5 h-5"></i>
+            </button>
+            <button onclick="openQRModal()" class="p-2.5 rounded-xl glass hover:bg-slate-700/60 transition text-slate-300 hover:text-white" title="مشاركة عبر QR">
+                <i data-lucide="qr-code" class="w-5 h-5"></i>
+            </button>
+        </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="w-full max-w-5xl mx-auto px-6 flex-1 flex flex-col lg:flex-row gap-8 items-center lg:items-start justify-center my-4">
+        
+        <!-- Left Column: Radar & Device Info -->
+        <section class="w-full lg:w-5/12 flex flex-col items-center">
+            <!-- Radar Animation Container -->
+            <div class="relative w-64 h-64 flex items-center justify-center my-4">
+                <div class="radar-circle animate-radar" style="animation-delay: 0s;"></div>
+                <div class="radar-circle animate-radar" style="animation-delay: 1s;"></div>
+                <div class="radar-circle animate-radar" style="animation-delay: 2s;"></div>
+                
+                <!-- Center Device Avatar -->
+                <div class="relative z-10 w-24 h-24 rounded-full bg-gradient-to-tr from-sky-500 to-indigo-600 flex items-center justify-center shadow-2xl shadow-sky-500/30 border-4 border-slate-900 animate-float">
+                    <i data-lucide="laptop" class="w-10 h-10 text-white" id="myDeviceIcon"></i>
+                </div>
+            </div>
+
+            <!-- My Peer ID Card -->
+            <div class="w-full glass rounded-2xl p-5 text-center shadow-xl">
+                <p class="text-xs text-slate-400 mb-1">اسم جهازك على الشبكة</p>
+                <h2 id="myDeviceName" class="text-lg font-bold text-white mb-3">...</h2>
+                
+                <div class="flex items-center justify-between bg-slate-900/80 border border-slate-700/80 rounded-xl px-4 py-2.5 mb-4">
+                    <span class="text-xs text-slate-400">معرف الاتصال (ID):</span>
+                    <div class="flex items-center gap-2">
+                        <code id="myPeerId" class="text-sky-400 font-mono font-bold text-sm select-all">------</code>
+                        <button onclick="copyPeerId()" class="text-slate-400 hover:text-sky-400 transition" title="نسخ المعرف">
+                            <i data-lucide="copy" class="w-4 h-4"></i>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Connect to another peer -->
+                <div class="flex gap-2">
+                    <input type="text" id="targetPeerId" placeholder="أدخل معرف الجهاز الآخر..." 
+                        class="flex-1 bg-slate-900/60 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-sky-500 transition font-mono text-center">
+                    <button onclick="connectToPeer()" id="connectBtn" class="px-5 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-sm transition flex items-center gap-2 shadow-lg shadow-sky-500/20">
+                        <i data-lucide="link" class="w-4 h-4"></i>
+                        <span>اتصال</span>
+                    </button>
+                </div>
+            </div>
+        </section>
+
+        <!-- Right Column: Connection, Dropzone & Transfers -->
+        <section class="w-full lg:w-7/12 flex flex-col gap-5">
+            
+            <!-- Connected Peer Banner (Hidden until connected) -->
+            <div id="connectedBanner" class="hidden glass rounded-2xl p-4 border-r-4 border-r-emerald-500 flex items-center justify-between">
+                <div class="flex items-center gap-3">
+                    <div class="w-10 h-10 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center">
+                        <i data-lucide="check-circle-2" class="w-5 h-5"></i>
+                    </div>
+                    <div>
+                        <p class="text-xs text-emerald-400 font-bold">متصل مباشرة (P2P)</p>
+                        <p id="remotePeerDisplay" class="text-sm font-mono text-white">------</p>
+                    </div>
+                </div>
+                <button onclick="disconnectPeer()" class="px-3 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 text-xs font-bold transition">
+                    قطع الاتصال
+                </button>
+            </div>
+
+            <!-- File Drop Zone -->
+            <div id="dropZone" class="glass rounded-2xl border-2 border-dashed border-slate-600 p-8 text-center transition-all duration-200 cursor-pointer hover:border-sky-400/70" onclick="document.getElementById('fileInput').click()">
+                <input type="file" id="fileInput" class="hidden" multiple onchange="handleFileSelect(event)">
+                <div class="w-14 h-14 mx-auto rounded-2xl bg-sky-500/10 text-sky-400 flex items-center justify-center mb-4">
+                    <i data-lucide="upload-cloud" class="w-7 h-7"></i>
+                </div>
+                <h3 class="text-base font-bold text-white mb-1">اسحب الملفات وأفلتها هنا</h3>
+                <p class="text-xs text-slate-400">أو اضغط لاختيار ملفات (صور، فيديو، مستندات، مضغوطة)</p>
+                <p id="dropWarning" class="text-xs text-amber-400 mt-3 font-medium">قم بالاتصال بجهاز آخر أولاً لبدء الإرسال</p>
+            </div>
+
+            <!-- Active & Completed Transfers List -->
+            <div class="glass rounded-2xl p-5 flex-1 min-h-[220px] flex flex-col">
+                <div class="flex items-center justify-between mb-4">
+                    <h3 class="text-sm font-bold text-white flex items-center gap-2">
+                        <i data-lucide="arrow-left-right" class="w-4 h-4 text-sky-400"></i>
+                        <span>سجل النقل</span>
+                    </h3>
+                    <button onclick="clearHistory()" class="text-xs text-slate-400 hover:text-slate-200 transition">مسح السجل</button>
+                </div>
+
+                <div id="transfersList" class="flex-1 space-y-3 overflow-y-auto max-h-72 pr-1">
+                    <div id="emptyState" class="h-32 flex flex-col items-center justify-center text-slate-500 text-xs">
+                        <i data-lucide="inbox" class="w-8 h-8 mb-2 opacity-40"></i>
+                        <p>لا توجد عمليات نقل حالياً</p>
+                    </div>
+                </div>
+            </div>
+
+        </section>
+    </main>
+
+    <!-- QR Code Modal -->
+    <div id="qrModal" class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
+        <div class="glass rounded-2xl p-6 max-w-xs w-full text-center relative shadow-2xl border border-slate-700">
+            <button onclick="closeQRModal()" class="absolute top-4 left-4 text-slate-400 hover:text-white">
+                <i data-lucide="x" class="w-5 h-5"></i>
+            </button>
+            <h3 class="text-lg font-bold text-white mb-1">اتصال سريع بالهاتف</h3>
+            <p class="text-xs text-slate-400 mb-5">امسح الرمز بكاميرا الهاتف للاتصال مباشرة بهذا الجهاز</p>
+            <div class="bg-white p-4 rounded-xl inline-block mb-4 shadow-inner">
+                <div id="qrcode"></div>
+            </div>
+            <p id="qrPeerLabel" class="text-xs font-mono text-sky-400 font-bold"></p>
+        </div>
+    </div>
+
+    <!-- Tic-Tac-Toe Game Modal -->
+    <div id="gameModal" class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
+        <div class="glass rounded-2xl p-6 max-w-sm w-full text-center relative shadow-2xl border border-slate-700">
+            <button onclick="closeGameModal()" class="absolute top-4 left-4 text-slate-400 hover:text-white transition">
+                <i data-lucide="x" class="w-5 h-5"></i>
+            </button>
+            <div class="flex items-center justify-center gap-2 mb-1">
+                <i data-lucide="gamepad-2" class="w-5 h-5 text-sky-400"></i>
+                <h3 class="text-lg font-bold text-white">إكس أو (X / O)</h3>
+            </div>
+            <p id="gameModeLabel" class="text-xs text-slate-400 mb-4">وضع اللعب: محلي (اتصل بجهاز للعب P2P)</p>
+
+            <!-- Turn / Winner Status -->
+            <div id="gameStatus" class="bg-slate-900/70 border border-slate-700/80 rounded-xl py-2 px-4 mb-4 text-sm font-bold text-sky-400">
+                دور اللاعب: X
+            </div>
+
+            <!-- 3x3 Board -->
+            <div id="tttBoard" class="grid grid-cols-3 gap-2.5 max-w-[260px] mx-auto mb-5" dir="ltr">
+                <!-- Cells generated by JS -->
+            </div>
+
+            <!-- Controls -->
+            <div class="flex items-center justify-center gap-3">
+                <button onclick="resetGame(true)" class="flex-1 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-xs transition flex items-center justify-center gap-1.5 shadow-lg shadow-sky-500/20">
+                    <i data-lucide="rotate-ccw" class="w-4 h-4"></i>
+                    <span>لعبة جديدة</span>
+                </button>
+                <button onclick="closeGameModal()" class="px-5 py-2.5 rounded-xl glass hover:bg-slate-700/60 text-slate-300 font-bold text-xs transition">
+                    إغلاق
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Toast Notification Container -->
+    <div id="toastContainer" class="fixed bottom-5 left-5 z-50 flex flex-col gap-2"></div>
+
+    <!-- Footer -->
+    <footer class="w-full max-w-5xl mx-auto px-6 py-4 text-center text-xs text-slate-500">
+        يتم نقل الملفات مباشرة من جهاز إلى آخر (WebRTC P2P) بتشفير كامل دون تخزينها في أي خادم.
+    </footer>
+
+    <script>
+        // Initialize Lucide icons
+        lucide.createIcons();
+
+        // Constants & State
+        const CHUNK_SIZE = 16384 * 4; // 64KB chunks for optimal P2P speed
+        let peer = null;
+        let conn = null;
+        let myId = '';
+        let incomingFiles = {}; // Store receiving file buffers
+        let qrcodeInstance = null;
+
+        // Random device naming
+        const adjectives = ['السريع', 'الذكي', 'الأنيق', 'الآمن', 'الهادئ', 'اللامع'];
+        const nouns = ['صقر', 'نمر', 'كوكب', 'مذنب', 'موج', 'نجم'];
+        const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+        const randomName = `${nouns[Math.floor(Math.random() * nouns.length)]} ${adjectives[Math.floor(Math.random() * adjectives.length)]}`;
+        
+        document.getElementById('myDeviceName').textContent = randomName;
+        if (isMobile) {
+            document.getElementById('myDeviceIcon').setAttribute('data-lucide', 'smartphone');
+            lucide.createIcons();
+        }
+
+        // Generate clean 6-character ID
+        function generateShortId() {
+            const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+            let result = '';
+            for (let i = 0; i < 6; i++) {
+                result += chars.charAt(Math.floor(Math.random() * chars.length));
+            }
+            return result;
+        }
+
+        // Initialize PeerJS
+        function initPeer() {
+            const shortId = generateShortId();
+            try {
+                peer = new Peer(shortId, {
+                    debug: 1,
+                    config: {
+                        iceServers: [
+                            { urls: 'stun:stun.l.google.com:19302' },
+                            { urls: 'stun:global.stun.twilio.com:3478' }
+                        ]
+                    }
+                });
+            } catch (err) {
+                console.warn('PeerJS blocked in this environment:', err);
+                enablePreviewMode(shortId);
+                return;
+            }
+
+            peer.on('open', (id) => {
+                myId = id;
+                document.getElementById('myPeerId').textContent = id;
+                updateStatus('online', 'جاهز للاتصال');
+                checkUrlAutoConnect();
+            });
+
+            peer.on('connection', (connection) => {
+                if (conn && conn.open) {
+                    connection.close(); // Allow 1-to-1 clean session
+                    return;
+                }
+                setupConnection(connection);
+                showToast(`تم الاتصال بواسطة: ${connection.peer}`, 'success');
+            });
+
+            peer.on('error', (err) => {
+                console.error('Peer error:', err);
+                if (err.type === 'unavailable-id') {
+                    initPeer(); // Retry with new ID
+                } else if (err.type === 'peer-unavailable') {
+                    showToast('لم يتم العثور على هذا الجهاز. تأكد من المعرف.', 'error');
+                    resetConnectButton();
+                } else if (err.type === 'network' || err.type === 'server-error' || err.type === 'socket-error' || String(err).includes('SecurityError')) {
+                    enablePreviewMode(shortId);
+                } else {
+                    updateStatus('error', 'خطأ في الشبكة');
+                    showToast('حدث خطأ في الاتصال: ' + err.type, 'error');
+                }
+            });
+
+            peer.on('disconnected', () => {
+                updateStatus('warning', 'انقطع الاتصال بالخادم');
+            });
+        }
+
+        // Graceful fallback when WebSockets are blocked (e.g., Canvas preview sandbox)
+        function enablePreviewMode(fallbackId) {
+            myId = fallbackId;
+            document.getElementById('myPeerId').textContent = fallbackId;
+            updateStatus('warning', 'وضع المعاينة (WebSocket محظور)');
+            showToast('اتصالات WebSocket محظورة داخل بيئة المعاينة. افتح الملف في متصفح عادي للاتصال P2P الفعلي.', 'warning');
+        }
+
+        // Auto-connect if ?connect=ID is in URL (from QR code)
+        function checkUrlAutoConnect() {
+            const params = new URLSearchParams(window.location.search);
+            const target = params.get('connect');
+            if (target && target !== myId) {
+                document.getElementById('targetPeerId').value = target.toUpperCase();
+                connectToPeer();
+                // Clean URL
+                window.history.replaceState({}, document.title, window.location.pathname);
+            }
+        }
+
+        // Connect to another Peer ID
+        function connectToPeer() {
+            const targetId = document.getElementById('targetPeerId').value.trim().toUpperCase();
+            if (!targetId) {
+                showToast('الرجاء إدخال معرف الجهاز أولاً', 'warning');
+                return;
+            }
+            if (targetId === myId) {
+                showToast('لا يمكنك الاتصال بنفس جهازك!', 'warning');
+                return;
+            }
+
+            const btn = document.getElementById('connectBtn');
+            btn.disabled = true;
+            btn.innerHTML = `<span class="animate-spin w-4 h-4 border-2 border-slate-950 border-t-transparent rounded-full"></span>`;
+
+            const connection = peer.connect(targetId, { reliable: true });
+            setupConnection(connection);
+
+            setTimeout(() => {
+                if (!conn || !conn.open) {
+                    resetConnectButton();
+                }
+            }, 8000);
+        }
+
+        function resetConnectButton() {
+            const btn = document.getElementById('connectBtn');
+            btn.disabled = false;
+            btn.innerHTML = `<i data-lucide="link" class="w-4 h-4"></i><span>اتصال</span>`;
+            lucide.createIcons();
+        }
+
+        // Configure DataChannel connection events
+        function setupConnection(connection) {
+            conn = connection;
+
+            conn.on('open', () => {
+                resetConnectButton();
+                document.getElementById('connectedBanner').classList.remove('hidden');
+                document.getElementById('remotePeerDisplay').textContent = conn.peer;
+                document.getElementById('dropWarning').textContent = 'الجهاز متصل وجاهز لاستقبال الملفات!';
+                document.getElementById('dropWarning').classList.replace('text-amber-400', 'text-emerald-400');
+                updateStatus('connected', 'متصل P2P');
+                showToast(`تم الاتصال بنجاح مع ${conn.peer}`, 'success');
+            });
+
+            conn.on('data', (data) => {
+                handleIncomingData(data);
+            });
+
+            conn.on('close', () => {
+                handleDisconnect();
+            });
+
+            conn.on('error', (err) => {
+                console.error('Connection error:', err);
+                showToast('حدث خطأ أثناء نقل البيانات', 'error');
+            });
+        }
+
+        function disconnectPeer() {
+            if (conn) {
+                conn.close();
+            }
+            handleDisconnect();
+        }
+
+        function handleDisconnect() {
+            conn = null;
+            document.getElementById('connectedBanner').classList.add('hidden');
+            document.getElementById('dropWarning').textContent = 'قم بالاتصال بجهاز آخر أولاً لبدء الإرسال';
+            document.getElementById('dropWarning').classList.replace('text-emerald-400', 'text-amber-400');
+            updateStatus('online', 'جاهز للاتصال');
+            showToast('تم إنهاء الاتصال', 'info');
+        }
+
+        // Drag & Drop handlers
+        const dropZone = document.getElementById('dropZone');
+        ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
+            dropZone.addEventListener(eventName, (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+            }, false);
+        });
+        ['dragenter', 'dragover'].forEach(eventName => {
+            dropZone.addEventListener(eventName, () => dropZone.classList.add('drop-active'), false);
+        });
+        ['dragleave', 'drop'].forEach(eventName => {
+            dropZone.addEventListener(eventName, () => dropZone.classList.remove('drop-active'), false);
+        });
+        dropZone.addEventListener('drop', (e) => {
+            const files = e.dataTransfer.files;
+            if (files.length) processFiles(files);
+        });
+
+        function handleFileSelect(e) {
+            const files = e.target.files;
+            if (files.length) processFiles(files);
+            e.target.value = ''; // Reset input
+        }
+
+        function processFiles(files) {
+            if (!conn || !conn.open) {
+                showToast('يرجى الاتصال بجهاز آخر أولاً قبل إرسال الملفات', 'warning');
+                return;
+            }
+            Array.from(files).forEach(file => sendFile(file));
+        }
+
+        // Send file in chunks
+        function sendFile(file) {
+            const fileId = 'file_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7);
+            
+            // Create UI item
+            addTransferItem(fileId, file.name, file.size, 'outgoing');
+
+            // 1. Send metadata header
+            conn.send({
+                type: 'meta',
+                fileId: fileId,
+                name: file.name,
+                size: file.size,
+                mimeType: file.type || 'application/octet-stream'
+            });
+
+            // 2. Read and stream chunks
+            let offset = 0;
+            const reader = new FileReader();
+
+            reader.onload = (e) => {
+                if (!conn || !conn.open) return;
+                conn.send({
+                    type: 'chunk',
+                    fileId: fileId,
+                    data: e.target.result
+                });
+
+                offset += e.target.result.byteLength;
+                const progress = Math.min(100, Math.round((offset / file.size) * 100));
+                updateTransferProgress(fileId, progress);
+
+                if (offset < file.size) {
+                    readNextChunk();
+                } else {
+                    conn.send({ type: 'end', fileId: fileId });
+                    markTransferComplete(fileId, 'outgoing');
+                }
+            };
+
+            function readNextChunk() {
+                const slice = file.slice(offset, offset + CHUNK_SIZE);
+                reader.readAsArrayBuffer(slice);
+            }
+
+            readNextChunk();
+        }
+
+        // Receive data from Peer
+        function handleIncomingData(data) {
+            if (data.type === 'meta') {
+                incomingFiles[data.fileId] = {
+                    name: data.name,
+                    size: data.size,
+                    mimeType: data.mimeType,
+                    receivedBytes: 0,
+                    chunks: []
+                };
+                addTransferItem(data.fileId, data.name, data.size, 'incoming');
+            } else if (data.type === 'chunk') {
+                const fileObj = incomingFiles[data.fileId];
+                if (!fileObj) return;
+
+                fileObj.chunks.push(data.data);
+                fileObj.receivedBytes += data.data.byteLength;
+                const progress = Math.min(100, Math.round((fileObj.receivedBytes / fileObj.size) * 100));
+                updateTransferProgress(data.fileId, progress);
+            } else if (data.type === 'end') {
+                const fileObj = incomingFiles[data.fileId];
+                if (!fileObj) return;
+
+                const blob = new Blob(fileObj.chunks, { type: fileObj.mimeType });
+                const url = URL.createObjectURL(blob);
+                markTransferComplete(data.fileId, 'incoming', url, fileObj.name);
+                delete incomingFiles[data.fileId];
+                showToast(`تم استلام الملف: ${fileObj.name}`, 'success');
+            } else if (data.type === 'ttt_move') {
+                applyGameMove(data.index, data.symbol, false);
+            } else if (data.type === 'ttt_reset') {
+                resetGame(false);
+                showToast('بدأ الطرف الآخر لعبة إكس أو جديدة', 'info');
+            } else if (data.type === 'ttt_invite') {
+                showToast('يدعوك الطرف الآخر للعب إكس أو!', 'info');
+                openGameModal(false);
+            }
+        }
+
+        // UI Helpers
+        function formatBytes(bytes) {
+            if (bytes === 0) return '0 B';
+            const k = 1024;
+            const sizes = ['B', 'KB', 'MB', 'GB'];
+            const i = Math.floor(Math.log(bytes) / Math.log(k));
+            return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
+        }
+
+        function addTransferItem(id, name, size, direction) {
+            document.getElementById('emptyState')?.remove();
+            const list = document.getElementById('transfersList');
+            const isOut = direction === 'outgoing';
+            
+            const item = document.createElement('div');
+            item.id = `transfer_${id}`;
+            item.className = 'bg-slate-900/60 border border-slate-700/60 rounded-xl p-3.5 transition-all';
+            item.innerHTML = `
+                <div class="flex items-center justify-between gap-3 mb-2">
+                    <div class="flex items-center gap-3 overflow-hidden">
+                        <div class="w-9 h-9 rounded-lg ${isOut ? 'bg-sky-500/20 text-sky-400' : 'bg-indigo-500/20 text-indigo-400'} flex items-center justify-center shrink-0">
+                            <i data-lucide="${isOut ? 'arrow-up-right' : 'arrow-down-left'}" class="w-5 h-5"></i>
+                        </div>
+                        <div class="overflow-hidden">
+                            <p class="text-sm font-bold text-white truncate">${name}</p>
+                            <p class="text-[11px] text-slate-400">${formatBytes(size)} • ${isOut ? 'جاري الإرسال' : 'جاري الاستلام'}</p>
+                        </div>
+                    </div>
+                    <div id="action_${id}" class="text-xs font-mono font-bold text-sky-400 shrink-0">0%</div>
+                </div>
+                <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                    <div id="progress_${id}" class="h-full ${isOut ? 'bg-sky-500' : 'bg-indigo-500'} transition-all duration-150" style="width: 0%"></div>
+                </div>
+            `;
+            list.prepend(item);
+            lucide.createIcons();
+        }
+
+        function updateTransferProgress(id, percent) {
+            const bar = document.getElementById(`progress_${id}`);
+            const action = document.getElementById(`action_${id}`);
+            if (bar) bar.style.width = `${percent}%`;
+            if (action && action.tagName === 'DIV') action.textContent = `${percent}%`;
+        }
+
+        function markTransferComplete(id, direction, downloadUrl = null, fileName = '') {
+            const bar = document.getElementById(`progress_${id}`);
+            const action = document.getElementById(`action_${id}`);
+            if (bar) {
+                bar.style.width = '100%';
+                bar.className = 'h-full bg-emerald-500 transition-all duration-300';
+            }
+            if (action) {
+                if (direction === 'incoming' && downloadUrl) {
+                    action.innerHTML = `
+                        <a href="${downloadUrl}" download="${fileName}" class="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-sans font-bold text-xs flex items-center gap-1 transition">
+                            <i data-lucide="download" class="w-3.5 h-3.5"></i>
+                            حفظ
+                        </a>
+                    `;
+                    lucide.createIcons();
+                } else {
+                    action.innerHTML = `<span class="text-emerald-400 flex items-center gap-1 font-sans"><i data-lucide="check" class="w-4 h-4"></i> تم</span>`;
+                    lucide.createIcons();
+                }
+            }
+        }
+
+        function clearHistory() {
+            const list = document.getElementById('transfersList');
+            list.innerHTML = `
+                <div id="emptyState" class="h-32 flex flex-col items-center justify-center text-slate-500 text-xs">
+                    <i data-lucide="inbox" class="w-8 h-8 mb-2 opacity-40"></i>
+                    <p>لا توجد عمليات نقل حالياً</p>
+                </div>
+            `;
+            lucide.createIcons();
+        }
+
+        function updateStatus(type, text) {
+            const badge = document.getElementById('statusBadge');
+            const colors = {
+                online: 'text-sky-400 bg-sky-400',
+                connected: 'text-emerald-400 bg-emerald-400',
+                warning: 'text-amber-400 bg-amber-400',
+                error: 'text-rose-400 bg-rose-400'
+            };
+            const [textColor, dotColor] = (colors[type] || colors.online).split(' ');
+            badge.className = `flex items-center gap-2 px-3 py-1.5 rounded-full glass text-xs font-medium ${textColor}`;
+            badge.innerHTML = `<span class="w-2 h-2 rounded-full ${dotColor} ${type === 'connected' ? '' : 'animate-pulse'}"></span><span>${text}</span>`;
+        }
+
+        function copyPeerId() {
+            if (!myId) return;
+            navigator.clipboard.writeText(myId).then(() => {
+                showToast('تم نسخ معرف الاتصال!', 'success');
+            }).catch(() => {
+                showToast('تعذر النسخ التلقائي', 'error');
+            });
+        }
+
+        // QR Code Modal
+        function openQRModal() {
+            if (!myId) return;
+            const modal = document.getElementById('qrModal');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+            
+            const url = `${window.location.origin}${window.location.pathname}?connect=${myId}`;
+            document.getElementById('qrPeerLabel').textContent = `ID: ${myId}`;
+
+            const container = document.getElementById('qrcode');
+            container.innerHTML = '';
+            qrcodeInstance = new QRCode(container, {
+                text: url,
+                width: 180,
+                height: 180,
+                colorDark: '#0f172a',
+                colorLight: '#ffffff',
+                correctLevel: QRCode.CorrectLevel.H
+            });
+        }
+
+        function closeQRModal() {
+            const modal = document.getElementById('qrModal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+
+        // ================= Tic-Tac-Toe (X/O) P2P & Local =================
+        let tttBoard = Array(9).fill(null);
+        let tttCurrentPlayer = 'X';
+        let tttGameOver = false;
+        let mySymbol = 'X'; // Local player symbol in P2P mode
+
+        const winPatterns = [
+            [0, 1, 2], [3, 4, 5], [6, 7, 8],
+            [0, 3, 6], [1, 4, 7], [2, 5, 8],
+            [0, 4, 8], [2, 4, 6]
+        ];
+
+        function openGameModal(sendInvite = true) {
+            const modal = document.getElementById('gameModal');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+
+            const isP2P = conn && conn.open;
+            const modeLabel = document.getElementById('gameModeLabel');
+            if (isP2P) {
+                // Simple deterministic symbol assignment based on Peer IDs
+                mySymbol = myId < conn.peer ? 'X' : 'O';
+                modeLabel.textContent = `لعب مباشر P2P • أنت تلعب بـ (${mySymbol})`;
+                modeLabel.className = 'text-xs text-emerald-400 mb-4 font-bold';
+                if (sendInvite) {
+                    conn.send({ type: 'ttt_invite' });
+                }
+            } else {
+                modeLabel.textContent = 'وضع اللعب: محلي (اتصل بجهاز للعب P2P)';
+                modeLabel.className = 'text-xs text-slate-400 mb-4';
+            }
+
+            renderBoard();
+            updateGameStatus();
+        }
+
+        function closeGameModal() {
+            const modal = document.getElementById('gameModal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+
+        function renderBoard() {
+            const boardEl = document.getElementById('tttBoard');
+            boardEl.innerHTML = '';
+            tttBoard.forEach((cell, idx) => {
+                const btn = document.createElement('button');
+                btn.className = `h-20 rounded-xl bg-slate-900/70 border border-slate-700/80 text-3xl font-extrabold flex items-center justify-center transition-all hover:bg-slate-800/80 active:scale-95 ${
+                    cell === 'X' ? 'text-sky-400' : cell === 'O' ? 'text-rose-400' : 'text-transparent'
+                }`;
+                btn.textContent = cell || '';
+                btn.onclick = () => handleCellClick(idx);
+                boardEl.appendChild(btn);
+            });
+        }
+
+        function handleCellClick(index) {
+            if (tttGameOver || tttBoard[index] !== null) return;
+
+            const isP2P = conn && conn.open;
+            if (isP2P && tttCurrentPlayer !== mySymbol) {
+                showToast('انتظر دورك!', 'warning');
+                return;
+            }
+
+            applyGameMove(index, tttCurrentPlayer, isP2P);
+        }
+
+        function applyGameMove(index, symbol, broadcast) {
+            if (tttGameOver || tttBoard[index] !== null) return;
+            tttBoard[index] = symbol;
+
+            if (broadcast && conn && conn.open) {
+                conn.send({ type: 'ttt_move', index, symbol });
+            }
+
+            const winner = checkWinner();
+            if (winner) {
+                tttGameOver = true;
+                updateGameStatus(winner);
+            } else if (tttBoard.every(c => c !== null)) {
+                tttGameOver = true;
+                updateGameStatus('draw');
+            } else {
+                tttCurrentPlayer = symbol === 'X' ? 'O' : 'X';
+                updateGameStatus();
+            }
+
+            renderBoard();
+        }
+
+        function checkWinner() {
+            for (const [a, b, c] of winPatterns) {
+                if (tttBoard[a] && tttBoard[a] === tttBoard[b] && tttBoard[a] === tttBoard[c]) {
+                    return tttBoard[a];
+                }
+            }
+            return null;
+        }
+
+        function updateGameStatus(result = null) {
+            const statusEl = document.getElementById('gameStatus');
+            const isP2P = conn && conn.open;
+
+            if (result === 'draw') {
+                statusEl.textContent = 'تعادل! 🤝';
+                statusEl.className = 'bg-amber-500/10 border border-amber-500/30 rounded-xl py-2 px-4 mb-4 text-sm font-bold text-amber-400';
+            } else if (result) {
+                const winText = isP2P ? (result === mySymbol ? 'مبروك! لقد فزت 🎉' : 'حظ أوفر! فاز الطرف الآخر') : `فاز اللاعب: ${result} 🎉`;
+                statusEl.textContent = winText;
+                statusEl.className = 'bg-emerald-500/10 border border-emerald-500/30 rounded-xl py-2 px-4 mb-4 text-sm font-bold text-emerald-400';
+            } else {
+                if (isP2P) {
+                    const isMyTurn = tttCurrentPlayer === mySymbol;
+                    statusEl.textContent = isMyTurn ? `دورك الآن (${mySymbol})` : `دور الطرف الآخر (${tttCurrentPlayer})...`;
+                    statusEl.className = `bg-slate-900/70 border border-slate-700/80 rounded-xl py-2 px-4 mb-4 text-sm font-bold ${isMyTurn ? 'text-sky-400' : 'text-slate-400'}`;
+                } else {
+                    statusEl.textContent = `دور اللاعب: ${tttCurrentPlayer}`;
+                    statusEl.className = `bg-slate-900/70 border border-slate-700/80 rounded-xl py-2 px-4 mb-4 text-sm font-bold ${tttCurrentPlayer === 'X' ? 'text-sky-400' : 'text-rose-400'}`;
+                }
+            }
+        }
+
+        function resetGame(broadcast = false) {
+            tttBoard = Array(9).fill(null);
+            tttCurrentPlayer = 'X';
+            tttGameOver = false;
+            if (broadcast && conn && conn.open) {
+                conn.send({ type: 'ttt_reset' });
+            }
+            renderBoard();
+            updateGameStatus();
+        }
+
+        // Custom Toast System (No alert/confirm)
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toastContainer');
+            const toast = document.createElement('div');
+            const styles = {
+                success: 'border-emerald-500/40 text-emerald-300',
+                error: 'border-rose-500/40 text-rose-300',
+                warning: 'border-amber-500/40 text-amber-300',
+                info: 'border-sky-500/40 text-sky-300'
+            };
+            toast.className = `glass px-4 py-3 rounded-xl border ${styles[type] || styles.info} text-xs font-bold shadow-2xl flex items-center gap-2 transition-all duration-300 translate-y-2 opacity-0`;
+            toast.textContent = message;
+            container.appendChild(toast);
+
+            requestAnimationFrame(() => {
+                toast.classList.remove('translate-y-2', 'opacity-0');
+            });
+
+            setTimeout(() => {
+                toast.classList.add('translate-y-2', 'opacity-0');
+                setTimeout(() => toast.remove(), 300);
+            }, 3500);
+        }
+
+        // Start Peer on Load
+        window.addEventListener('DOMContentLoaded', initPeer);
+    </script>
+</body>
+</html>
